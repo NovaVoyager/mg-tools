@@ -1,5 +1,6 @@
-import React, { useState, useRef, useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../../theme/ThemeContext';
+import { readSvgTextPixels } from './svgTextPixels';
 
 const formats = [
   { value: 'image/png', label: 'PNG', ext: 'png', desc: '无损压缩，支持透明' },
@@ -7,131 +8,161 @@ const formats = [
   { value: 'image/webp', label: 'WebP', ext: 'webp', desc: '新一代格式，兼顾质量和体积' },
 ];
 
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} Bytes`;
+  const units = ['KB', 'MB', 'GB'];
+  const power = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length);
+  return `${Number((bytes / 1024 ** power).toFixed(2))} ${units[power - 1]}`;
+}
+
+function sizeChange(original, converted) {
+  if (converted === original) return '与原图大小相同';
+  const percent = Math.abs((converted - original) / original * 100);
+  return `比原图${converted < original ? '小' : '大'} ${Number(percent.toFixed(1))}%`;
+}
+
 export default function ImageConverter() {
   const { colors } = useTheme();
-  const [image, setImage] = useState(null);
-  const [preview, setPreview] = useState(null);
+  const [source, setSource] = useState(null);
   const [outputFormat, setOutputFormat] = useState('image/png');
   const [quality, setQuality] = useState(0.9);
-  const [convertedBlob, setConvertedBlob] = useState(null);
-  const [convertedPreview, setConvertedPreview] = useState(null);
-  const [originalInfo, setOriginalInfo] = useState(null);
-  const [convertedSize, setConvertedSize] = useState(null);
+  const selectedFormat = formats.find(format => format.value === outputFormat);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
-  const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
+  const readerRef = useRef(null);
+  const workerRef = useRef(null);
+  const pendingRef = useRef(false);
 
-  const formatBytes = (bytes) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
+  useEffect(() => () => {
+    readerRef.current?.abort();
+    workerRef.current?.terminate();
+    workerRef.current = null;
+  }, []);
 
-  const handleFile = useCallback((file) => {
-    if (!file || !file.type.startsWith('image/')) {
-      alert('请选择有效的图片文件');
+  function clearResult(releaseWorker = false) {
+    if (pendingRef.current || releaseWorker) {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    }
+    pendingRef.current = false;
+    setIsConverting(false);
+    setError('');
+    setResult(null);
+  }
+
+  function handleFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('请选择有效的图片文件');
       return;
     }
 
-    setOriginalInfo({
-      name: file.name,
-      size: formatBytes(file.size),
-      type: file.type,
-    });
-
+    readerRef.current?.abort();
+    clearResult(true);
+    setSource(null);
     const reader = new FileReader();
-    reader.onload = (e) => {
-      setImage(e.target.result);
-      setPreview(e.target.result);
-      setConvertedBlob(null);
-      setConvertedPreview(null);
-      setConvertedSize(null);
+    readerRef.current = reader;
+    reader.onload = () => {
+      readerRef.current = null;
+      setSource({ file, preview: reader.result });
+    };
+    reader.onerror = () => {
+      readerRef.current = null;
+      setError('无法读取图片，请重新选择文件。');
     };
     reader.readAsDataURL(file);
-  }, []);
+  }
 
-  const handleDrop = useCallback((e) => {
+  function handleDrop(e) {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    handleFile(file);
-  }, [handleFile]);
+    handleFile(e.dataTransfer.files[0]);
+  }
 
-  const handleDragOver = useCallback((e) => {
+  function handleDragOver(e) {
     e.preventDefault();
     setIsDragging(true);
-  }, []);
+  }
 
-  const handleDragLeave = useCallback((e) => {
+  function handleDragLeave(e) {
     e.preventDefault();
     setIsDragging(false);
-  }, []);
+  }
 
-  const convertImage = useCallback(() => {
-    if (!image) return;
+  async function convertImage() {
+    if (!source || pendingRef.current) return;
+    pendingRef.current = true;
+    setError('');
+    setResult(null);
     setIsConverting(true);
 
-    const img = new Image();
-    img.onload = () => {
-      const canvas = canvasRef.current;
-      canvas.width = img.width;
-      canvas.height = img.height;
-
-      const ctx = canvas.getContext('2d');
-
-      if (outputFormat === 'image/jpeg') {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-
-      ctx.drawImage(img, 0, 0);
-
-      // 使用 base64 Data URL 而非 blob URL，避免 CSP 限制
-      const dataUrl = canvas.toDataURL(outputFormat, quality);
-      setConvertedPreview(dataUrl);
-
-      // 计算大小：base64 字符串转换为实际字节数
-      const base64Length = dataUrl.split(',')[1].length;
-      const sizeInBytes = Math.round((base64Length * 3) / 4);
-      setConvertedSize(formatBytes(sizeInBytes));
-
-      // 存储 dataUrl 用于下载
-      setConvertedBlob(dataUrl);
+    function failConversion(message = '图片处理引擎运行失败，请重试。') {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      pendingRef.current = false;
+      setError(message);
       setIsConverting(false);
-    };
-    img.src = image;
-  }, [image, outputFormat, quality]);
+    }
 
-  const downloadImage = useCallback(() => {
-    if (!convertedBlob) return;
+    let worker = workerRef.current;
+    try {
+      if (!worker) {
+        worker = new Worker(new URL('./imageProcessor.worker.js', import.meta.url), { type: 'module' });
+        workerRef.current = worker;
+        worker.addEventListener('message', ({ data }) => {
+          if (workerRef.current !== worker) return;
+          pendingRef.current = false;
+          setIsConverting(false);
+          if (data.error) {
+            worker.terminate();
+            workerRef.current = null;
+            setError(data.error);
+          } else {
+            setResult(data);
+          }
+        });
+        worker.addEventListener('error', () => {
+          if (workerRef.current === worker) failConversion();
+        });
+      }
+      let rgba;
+      try {
+        rgba = await readSvgTextPixels(source.file, source.preview);
+      } catch {
+        if (workerRef.current === worker) {
+          failConversion('无法读取 SVG 中的文字，请将文字转换为路径后重试。');
+        }
+        return;
+      }
+      if (workerRef.current !== worker) return;
+      worker.postMessage(
+        { file: source.file, outputFormat, quality, rgba },
+        rgba ? [rgba.pixels.buffer] : []
+      );
+    } catch {
+      if (workerRef.current === worker) failConversion();
+    }
+  }
 
-    const format = formats.find((f) => f.value === outputFormat);
-    const timestamp = Date.now();
-    const filename = `mg-${timestamp}.${format.ext}`;
-
-    // convertedBlob 现在是 data URL
+  function downloadImage() {
+    if (!result) return;
     const link = document.createElement('a');
-    link.href = convertedBlob;
-    link.download = filename;
+    link.href = result.dataUrl;
+    link.download = `mg-${Date.now()}.${selectedFormat.ext}`;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
-  }, [convertedBlob, outputFormat]);
+    link.remove();
+  }
 
-  const reset = useCallback(() => {
-    setImage(null);
-    setPreview(null);
-    setConvertedBlob(null);
-    setConvertedPreview(null);
-    setOriginalInfo(null);
-    setConvertedSize(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  }, []);
+  function reset() {
+    readerRef.current?.abort();
+    clearResult(true);
+    setSource(null);
+    fileInputRef.current.value = '';
+  }
 
   return (
     <div style={{ maxWidth: '900px', margin: '0 auto' }}>
@@ -151,7 +182,7 @@ export default function ImageConverter() {
           margin: 0,
           transition: 'color 0.3s ease',
         }}>
-          支持 PNG, JPEG, WebP, GIF, BMP, AVIF 格式转换，可调节压缩质量
+          在本地压缩图片，或转换为 PNG、JPEG、WebP。动图导出为首帧。
         </p>
       </header>
 
@@ -176,7 +207,10 @@ export default function ImageConverter() {
           ref={fileInputRef}
           type="file"
           accept="image/*"
-          onChange={(e) => handleFile(e.target.files[0])}
+          onChange={(e) => {
+            handleFile(e.target.files[0]);
+            e.target.value = '';
+          }}
           style={{ display: 'none' }}
         />
         <div style={{
@@ -211,8 +245,12 @@ export default function ImageConverter() {
         </p>
       </div>
 
+      {error && (
+        <p role="alert" style={{ color: colors.errorText, margin: '0 0 20px' }}>{error}</p>
+      )}
+
       {/* 转换设置和预览 */}
-      {preview && (
+      {source && (
         <div style={{
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
@@ -250,15 +288,13 @@ export default function ImageConverter() {
                 }}></span>
                 原始图片
               </h3>
-              {originalInfo && (
-                <span style={{
-                  color: colors.textTertiary,
-                  fontSize: '0.85rem',
-                  transition: 'color 0.3s ease',
-                }}>
-                  {originalInfo.size}
-                </span>
-              )}
+              <span style={{
+                color: colors.textTertiary,
+                fontSize: '0.85rem',
+                transition: 'color 0.3s ease',
+              }}>
+                {formatBytes(source.file.size)}
+              </span>
             </div>
             <div style={{
               background: colors.inputBg,
@@ -272,7 +308,7 @@ export default function ImageConverter() {
               transition: 'all 0.3s ease',
             }}>
               <img
-                src={preview}
+                src={source.preview}
                 alt="Original"
                 style={{
                   maxWidth: '100%',
@@ -282,26 +318,24 @@ export default function ImageConverter() {
                 }}
               />
             </div>
-            {originalInfo && (
-              <div style={{
-                marginTop: '12px',
-                padding: '12px',
-                background: colors.inputBg,
-                border: `1px solid ${colors.border}`,
-                borderRadius: '8px',
-                transition: 'all 0.3s ease',
+            <div style={{
+              marginTop: '12px',
+              padding: '12px',
+              background: colors.inputBg,
+              border: `1px solid ${colors.border}`,
+              borderRadius: '8px',
+              transition: 'all 0.3s ease',
+            }}>
+              <p style={{
+                color: colors.textSecondary,
+                fontSize: '0.8rem',
+                margin: 0,
+                wordBreak: 'break-all',
+                transition: 'color 0.3s ease',
               }}>
-                <p style={{
-                  color: colors.textSecondary,
-                  fontSize: '0.8rem',
-                  margin: 0,
-                  wordBreak: 'break-all',
-                  transition: 'color 0.3s ease',
-                }}>
-                  {originalInfo.name} • {originalInfo.type}
-                </p>
-              </div>
-            )}
+                {source.file.name} • {source.file.type}
+              </p>
+            </div>
           </div>
 
           {/* 转换后 */}
@@ -330,18 +364,18 @@ export default function ImageConverter() {
                 <span style={{
                   width: '8px',
                   height: '8px',
-                  background: convertedPreview ? colors.success : colors.textDisabled,
+                  background: result ? colors.success : colors.textDisabled,
                   borderRadius: '50%',
                 }}></span>
                 转换结果
               </h3>
-              {convertedSize && (
+              {result && (
                 <span style={{
                   color: colors.success,
                   fontSize: '0.85rem',
                   fontWeight: '500',
                 }}>
-                  {convertedSize}
+                  {formatBytes(result.size)}
                 </span>
               )}
             </div>
@@ -356,9 +390,9 @@ export default function ImageConverter() {
               justifyContent: 'center',
               transition: 'all 0.3s ease',
             }}>
-              {convertedPreview ? (
+              {result ? (
                 <img
-                  src={convertedPreview}
+                  src={result.dataUrl}
                   alt="Converted"
                   style={{
                     maxWidth: '100%',
@@ -380,7 +414,7 @@ export default function ImageConverter() {
                 </div>
               )}
             </div>
-            {convertedPreview && (
+            {result && (
               <div style={{
                 marginTop: '12px',
                 padding: '12px',
@@ -394,7 +428,7 @@ export default function ImageConverter() {
                   fontSize: '0.8rem',
                   margin: 0,
                 }}>
-                  ✓ 转换完成 • {formats.find(f => f.value === outputFormat)?.label}
+                  ✓ 转换完成 • {selectedFormat.label} • {sizeChange(source.file.size, result.size)}
                 </p>
               </div>
             )}
@@ -403,7 +437,7 @@ export default function ImageConverter() {
       )}
 
       {/* 转换选项 */}
-      {image && (
+      {source && (
         <div style={{
           background: colors.cardBg,
           borderRadius: '16px',
@@ -437,10 +471,9 @@ export default function ImageConverter() {
                 <button
                   key={format.value}
                   onClick={() => {
+                    if (format.value === outputFormat) return;
+                    clearResult();
                     setOutputFormat(format.value);
-                    setConvertedBlob(null);
-                    setConvertedPreview(null);
-                    setConvertedSize(null);
                   }}
                   style={{
                     padding: '14px 20px',
@@ -505,10 +538,8 @@ export default function ImageConverter() {
                 step="0.05"
                 value={quality}
                 onChange={(e) => {
+                  clearResult();
                   setQuality(parseFloat(e.target.value));
-                  setConvertedBlob(null);
-                  setConvertedPreview(null);
-                  setConvertedSize(null);
                 }}
                 style={{
                   width: '100%',
@@ -576,7 +607,7 @@ export default function ImageConverter() {
               )}
             </button>
 
-            {convertedBlob && (
+            {result && (
               <button
                 onClick={downloadImage}
                 style={{
@@ -617,9 +648,6 @@ export default function ImageConverter() {
           </div>
         </div>
       )}
-
-      {/* 隐藏的 Canvas */}
-      <canvas ref={canvasRef} style={{ display: 'none' }} />
 
       <style>{`
         @keyframes spin {

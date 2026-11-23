@@ -4,6 +4,10 @@ import Sitemap from 'vite-plugin-sitemap'
 
 // https://vite.dev/config/
 export default defineConfig({
+    // Prebundle worker dependencies before a user starts the first conversion in development.
+    optimizeDeps: {
+        include: ['@imagemagick/magick-wasm', '@resvg/resvg-wasm'],
+    },
     plugins: [
         react(),
         Sitemap({

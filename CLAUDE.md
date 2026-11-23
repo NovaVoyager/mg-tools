@@ -148,15 +148,15 @@ Uses ESLint 9 flat config (`eslint.config.js`):
 ## Key Implementation Patterns
 
 ### Browser APIs Used
-- **Canvas API**: Image format conversion (see `ImageConverter.jsx`)
-- **FileReader API**: Reading uploaded files as Data URLs
+- A Web Worker runs ImageMagick for image compression and conversion. The first conversion loads the WebAssembly engine from the site's own static assets.
+- FileReader produces Data URLs for image previews and downloads.
 - **Drag and Drop API**: File upload via drag-drop
 - **localStorage**: Persisting theme preference and calculator history
 - **navigator.clipboard**: Copy-to-clipboard functionality (with Toast feedback)
 
 ### Security Considerations
 - **Calculator**: Uses `Function` constructor instead of `eval()` for expression evaluation (safer, but still validates/sanitizes input)
-- **Image conversion**: Uses Data URLs instead of Blob URLs to avoid CSP restrictions
+- Image processing stays on the device. Deploy the worker and its WASM asset with the rest of the Vite build.
 - **No server communication**: All processing happens client-side
 
 ### Common UI Patterns
@@ -166,6 +166,9 @@ Uses ESLint 9 flat config (`eslint.config.js`):
 - **Hover effects**: Implement via `onMouseEnter`/`onMouseLeave` inline handlers
 
 ### Dependencies
+
+- `@imagemagick/magick-wasm` handles image decoding and PNG, JPEG, and WebP encoding.
+- `@resvg/resvg-wasm` rasterizes SVG artwork. For SVG text, the browser supplies the rendered pixels so that system fonts are available.
 - `dayjs`: Date/time formatting (TimestampConverter)
 - `vanilla-jsoneditor`: JSON editor component (JSONTools)
 - `react-json-view`: JSON viewer component (JSONTools)

@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@imagemagick/magick-wasm": "^0.0.46",
+    "@resvg/resvg-wasm": "^2.6.2",
     "dayjs": "^1.11.19",
     "node-sql-parser": "^5.4.0",
     "prismjs": "^1.30.0",
