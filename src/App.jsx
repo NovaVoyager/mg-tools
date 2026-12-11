@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import Sidebar from './menu/Sidebar';
 import ImageConverter from './contents/image_converter/ImageConverter';
 import JSONTools from './contents/json_tools/JSONTools';
@@ -12,9 +12,17 @@ import KeyGenerator from './contents/key_generator/KeyGenerator';
 import SQLConverter from './contents/sql_converter/SQLConverter';
 import { useTheme } from './theme/ThemeContext';
 
+const narrowViewport = window.matchMedia('(max-width: 760px)');
+const isNarrowViewport = () => narrowViewport.matches;
+function subscribeToViewport(listener) {
+  narrowViewport.addEventListener('change', listener);
+  return () => narrowViewport.removeEventListener('change', listener);
+}
+
 function App() {
   const [activeMenu, setActiveMenu] = useState('image-format');
   const { colors } = useTheme();
+  const compact = useSyncExternalStore(subscribeToViewport, isNarrowViewport);
 
   const renderContent = () => {
     switch (activeMenu) {
@@ -46,15 +54,17 @@ function App() {
   return (
     <div style={{
       display: 'flex',
+      flexDirection: compact ? 'column' : 'row',
       minHeight: '100vh',
       background: colors.background,
       fontFamily: "'Segoe UI', system-ui, sans-serif",
       transition: 'background 0.3s ease',
     }}>
-      <Sidebar activeMenu={activeMenu} setActiveMenu={setActiveMenu} />
+      <Sidebar activeMenu={activeMenu} setActiveMenu={setActiveMenu} compact={compact} />
       <main style={{
         flex: 1,
-        padding: '40px',
+        minWidth: 0,
+        padding: compact ? '20px 12px' : '40px',
         overflowY: 'auto',
         display: 'flex',
         flexDirection: 'column',

@@ -2,30 +2,32 @@ import React from 'react';
 import { menuItems } from './menuConfig';
 import { useTheme } from '../theme/ThemeContext';
 
-export default function Sidebar({ activeMenu, setActiveMenu }) {
+export default function Sidebar({ activeMenu, setActiveMenu, compact }) {
   const { colors, toggleTheme, isDark } = useTheme();
 
   return (
     <aside style={{
-      width: '240px',
+      width: compact ? '100%' : '240px',
       background: colors.sidebarBg,
-      borderRight: `1px solid ${colors.border}`,
-      padding: '20px 0',
+      borderRight: compact ? undefined : `1px solid ${colors.border}`,
+      borderBottom: compact ? `1px solid ${colors.border}` : undefined,
+      padding: compact ? '8px 0' : '20px 0',
       flexShrink: 0,
       position: 'relative',
       transition: 'background 0.3s ease, border-color 0.3s ease',
     }}>
       <div style={{
-        padding: '0 20px 30px',
-        borderBottom: `1px solid ${colors.border}`,
-        marginBottom: '20px',
+        padding: compact ? '0 12px' : '0 20px 30px',
+        borderBottom: compact ? undefined : `1px solid ${colors.border}`,
+        marginBottom: compact ? 0 : '20px',
       }}>
         {/* 标题和主题切换按钮 */}
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginBottom: '16px',
+          alignItems: compact ? 'center' : 'flex-start',
+          gap: '8px',
+          marginBottom: compact ? 0 : '16px',
         }}>
           <h1 style={{
             color: colors.textPrimary,
@@ -49,6 +51,24 @@ export default function Sidebar({ activeMenu, setActiveMenu }) {
             }}>⚡</span>
             工具箱
           </h1>
+
+          {compact && (
+            <select
+              aria-label="选择工具"
+              value={activeMenu}
+              onChange={event => setActiveMenu(event.target.value)}
+              style={{
+                flex: 1, minWidth: 0, maxWidth: '220px', height: '40px',
+                padding: '0 8px', borderRadius: '8px', color: colors.textPrimary,
+                background: colors.background, border: `1px solid ${colors.borderLight}`,
+                colorScheme: isDark ? 'dark' : 'light',
+              }}
+            >
+              {menuItems.map(item => (
+                <option key={item.id} value={item.id} disabled={item.disabled}>{item.label}</option>
+              ))}
+            </select>
+          )}
 
           {/* 主题切换按钮 */}
           <button
@@ -83,7 +103,7 @@ export default function Sidebar({ activeMenu, setActiveMenu }) {
             {isDark ? '☀️' : '🌙'}
           </button>
         </div>
-        <div style={{
+        {!compact && <div style={{
           background: colors.primaryBg,
           borderRadius: '8px',
           padding: '10px 12px',
@@ -103,10 +123,10 @@ export default function Sidebar({ activeMenu, setActiveMenu }) {
             <span>💡</span>
             <span>所有操作均在本地完成，文件不会上传到服务器</span>
           </p>
-        </div>
+        </div>}
       </div>
 
-      <nav style={{ padding: '0 12px' }}>
+      {!compact && <nav style={{ padding: '0 12px' }}>
         {menuItems.map((item) => (
           <button
             key={item.id}
@@ -155,7 +175,7 @@ export default function Sidebar({ activeMenu, setActiveMenu }) {
             )}
           </button>
         ))}
-      </nav>
+      </nav>}
     </aside>
   );
 }
